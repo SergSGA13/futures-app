@@ -1212,10 +1212,19 @@
 
         <!-- Выплаты площадок: лист PAYOUTS_DAILY (его пишет сборщик выплат раз в 5 минут) -->
         <div class="pnl-chart-card" id="devPayoutCard" style="display:none">
-          <div class="pnl-chart-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4EFFA0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Выплаты площадок · среднее за день <span class="dev-chip">DEV</span></div>
-          <p class="dev-note" style="margin-bottom:10px">Средняя за день (Варшава) по замерам раз в 5 минут: чистая прибыль при выигрыше, % от ставки. Строки - актив и направление, колонки - время отработки ставки. Сегодняшний день ещё набирается.</p>
+          <div class="pnl-chart-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4EFFA0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Выплаты площадок · средние за период <span class="dev-chip">DEV</span></div>
+          <p class="dev-note" style="margin-bottom:10px">Средняя выплата по замерам раз в 5 минут: чистая прибыль при выигрыше, % от ставки. За 7 / 30 дней и всё время - средняя по всем замерам периода, дни по Варшаве. Строки - актив и направление, колонки - время отработки ставки. Сегодняшний день ещё набирается.</p>
           <div class="dev-win-filters" id="devPayoutFilters">
             <div class="dev-win-frow">
+              <span class="dev-win-lbl">Период</span>
+              <div class="fs-seg compact dev-win-seg" id="devPayoutPerSeg">
+                <button class="active" data-per="day">День</button>
+                <button data-per="7">7 дней</button>
+                <button data-per="30">30 дней</button>
+                <button data-per="0">Всё время</button>
+              </div>
+            </div>
+            <div class="dev-win-frow" id="devPayoutDayRow">
               <span class="dev-win-lbl">День</span>
               <div class="fs-seg compact dev-win-seg" id="devPayoutDaySeg"></div>
             </div>

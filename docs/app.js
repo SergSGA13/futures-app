@@ -3407,7 +3407,7 @@ function devBuildTabs_() {
 // встретиться дважды (сборщик переписывает сегодняшние строки) - берём
 // строку с наибольшим числом замеров, она самая полная.
 let payoutDailyRows = null;
-const DEV_PAY = { day: null, ex: 'ALL', rows: [] };
+const DEV_PAY = { per: 'day', day: null, ex: 'ALL', rows: [] };   // per: 'day' | 7 | 30 | 0 (всё время)
 
 async function fetchPayoutsDaily_() {
   if (payoutDailyRows) return payoutDailyRows;
@@ -3473,6 +3473,27 @@ function payAssetCmp_(a, b) {
 }
 const PAY_DOT = { 'Speed Market': '#66A3FF', 'Toobit': '#F7931A' };
 
+// Дата «yyyy-mm-dd» со сдвигом на k дней.
+function payDkShift_(dk, k) {
+  const [y, m, d] = dk.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + k)).toISOString().slice(0, 10);
+}
+// Несколько дней одной комбинации -> одна: средняя по всем замерам периода
+// (средняя дня с весом числа его замеров), минимум из минимумов, максимум из
+// максимумов, замеры и дни - суммой.
+function payAggregate_(items) {
+  const g = {};
+  for (const x of items) {
+    const k = [x.ex, x.net, x.asset, x.dir, x.exp].join('|');
+    const w = x.n > 0 ? x.n : 1;
+    const o = g[k] || (g[k] = { ex: x.ex, net: x.net, asset: x.asset, dir: x.dir, exp: x.exp, sw: 0, w: 0, min: null, max: null, n: 0, days: 0 });
+    o.sw += x.avg * w; o.w += w; o.n += x.n; o.days++;
+    if (x.min != null) o.min = o.min == null ? x.min : Math.min(o.min, x.min);
+    if (x.max != null) o.max = o.max == null ? x.max : Math.max(o.max, x.max);
+  }
+  return Object.values(g).map(o => Object.assign(o, { avg: o.sw / o.w }));
+}
+
 function devPayoutSeg_(id, items, cur, attr) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -3497,7 +3518,8 @@ function devPayoutGrid_(items) {
         const x = at[[a, d, e].join('|')];
         if (!x) return '<td class="pay-none">–</td>';
         const tip = `${a} ${d} ${e}: средняя ${payFmt_(x.avg)}%` +
-          (x.min != null && x.max != null ? `, мин ${payFmt_(x.min)}, макс ${payFmt_(x.max)}` : '') + `, замеров ${x.n}`;
+          (x.min != null && x.max != null ? `, мин ${payFmt_(x.min)}, макс ${payFmt_(x.max)}` : '') + `, замеров ${x.n}` +
+          (x.days > 1 ? `, дней ${x.days}` : '');
         return `<td class="pay-cell ${payCls_(x.avg)}" title="${chanEsc_(tip)}">${payFmt_(x.avg)}</td>`;
       }).join('');
       const arrow = d === 'UP' ? '<span class="wr-green">↑</span>' : '<span class="wr-red">↓</span>';
@@ -3510,21 +3532,38 @@ function devPayoutGrid_(items) {
 
 function devPayoutDraw_() {
   const all = DEV_PAY.rows;
-  const days = [...new Set(all.map(x => x.day))].sort().reverse().slice(0, 7);
-  if (!days.includes(DEV_PAY.day)) DEV_PAY.day = days[0] || null;
   const today = warsawNow_().dk;
-  devPayoutSeg_('devPayoutDaySeg', days.map(d => [d, d === today ? 'Сегодня' : `${d.slice(8, 10)}.${d.slice(5, 7)}`]), DEV_PAY.day, 'day');
+  const dmy = d => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+  document.querySelectorAll('#devPayoutPerSeg button').forEach(b =>
+    b.classList.toggle('active', b.dataset.per === String(DEV_PAY.per)));
+  const isDay = DEV_PAY.per === 'day';
+  document.getElementById('devPayoutDayRow').style.display = isDay ? '' : 'none';
 
-  const ofDay = all.filter(x => x.day === DEV_PAY.day);
-  const exs = [...new Set(ofDay.map(x => x.ex))].sort();
+  // День - одна дата из листа; период - все дни окна, свёрнутые в одну строку на комбинацию.
+  let picked, span;
+  if (isDay) {
+    const days = [...new Set(all.map(x => x.day))].sort().reverse().slice(0, 7);
+    if (!days.includes(DEV_PAY.day)) DEV_PAY.day = days[0] || null;
+    devPayoutSeg_('devPayoutDaySeg', days.map(d => [d, d === today ? 'Сегодня' : dmy(d)]), DEV_PAY.day, 'day');
+    picked = all.filter(x => x.day === DEV_PAY.day);
+  } else {
+    const from = DEV_PAY.per ? payDkShift_(today, -(DEV_PAY.per - 1)) : '';
+    const win = all.filter(x => x.day >= from);
+    const ds = [...new Set(win.map(x => x.day))].sort();
+    span = ds.length ? { from: ds[0], to: ds[ds.length - 1], n: ds.length } : null;
+    picked = win;
+  }
+
+  const exs = [...new Set(picked.map(x => x.ex))].sort();
   if (DEV_PAY.ex !== 'ALL' && !exs.includes(DEV_PAY.ex)) DEV_PAY.ex = 'ALL';
   devPayoutSeg_('devPayoutExSeg', [['ALL', 'Все'], ...exs.map(e => [e, e])], DEV_PAY.ex, 'ex');
 
-  const list = ofDay.filter(x => DEV_PAY.ex === 'ALL' || x.ex === DEV_PAY.ex);
+  const ofEx = picked.filter(x => DEV_PAY.ex === 'ALL' || x.ex === DEV_PAY.ex);
+  const list = isDay ? ofEx : payAggregate_(ofEx);
   const box = document.getElementById('devPayoutTable');
   if (!box) return;
   if (!list.length) {
-    box.innerHTML = '<div class="stats-table-wrap"><div class="dev-urgent-empty">Нет замеров за этот день.</div></div>';
+    box.innerHTML = `<div class="stats-table-wrap"><div class="dev-urgent-empty">Нет замеров ${isDay ? 'за этот день' : 'за этот период'}.</div></div>`;
     return;
   }
   // Группы: площадка + сеть, по алфавиту.
@@ -3539,7 +3578,9 @@ function devPayoutDraw_() {
   const nMeas = list.reduce((a, x) => a + x.n, 0);
   box.innerHTML = html +
     `<div class="pay-legend"><span class="pay-g">больше ${PAY_GREEN}%</span><span class="pay-y">${PAY_YELLOW}–${PAY_GREEN}%</span><span class="pay-r">ниже ${PAY_YELLOW}%</span></div>` +
-    `<div class="anal-draw-note">Комбинаций: ${list.length}, замеров за день: ${nMeas}.</div>`;
+    `<div class="anal-draw-note">${isDay
+      ? `Комбинаций: ${list.length}, замеров за день: ${nMeas}.`
+      : `Период: ${dmy(span.from)}–${dmy(span.to)}, дней с замерами: ${span.n}. Комбинаций: ${list.length}, замеров: ${nMeas}.`}</div>`;
 }
 
 function devPayoutBind_() {
@@ -3549,6 +3590,7 @@ function devPayoutBind_() {
   card.addEventListener('click', e => {
     const b = e.target.closest('#devPayoutFilters button');
     if (!b) return;
+    if (b.dataset.per != null) DEV_PAY.per = b.dataset.per === 'day' ? 'day' : +b.dataset.per;
     if (b.dataset.day != null) DEV_PAY.day = b.dataset.day;
     if (b.dataset.ex != null) DEV_PAY.ex = b.dataset.ex;
     if (tg) tg.HapticFeedback?.selectionChanged();

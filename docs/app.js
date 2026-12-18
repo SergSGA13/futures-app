@@ -3472,6 +3472,8 @@ function payAssetCmp_(a, b) {
   return w(a) - w(b) || a.localeCompare(b);
 }
 const PAY_DOT = { 'Speed Market': '#66A3FF', 'Toobit': '#F7931A' };
+// Цвет точки площадки: ByBit (ByBit Odds, Bybit…) - фирменный бирюзовый ветки ByBit 5m.
+function payDot_(ex) { return PAY_DOT[ex] || (/bybit/i.test(ex) ? BB_COLOR : '#9D50FF'); }
 
 // Дата «yyyy-mm-dd» со сдвигом на k дней.
 function payDkShift_(dk, k) {
@@ -3572,7 +3574,7 @@ function devPayoutDraw_() {
   const html = Object.keys(groups).sort().map(k => {
     const [ex, net] = k.split('\u0000');
     const name = net && net !== '-' ? `${ex} · ${net}` : ex;
-    return `<div class="dev-branch-sub pay-grp"><span class="dev-branch-dot" style="background:${PAY_DOT[ex] || '#9D50FF'}"></span>${chanEsc_(name)}</div>` +
+    return `<div class="dev-branch-sub pay-grp"><span class="dev-branch-dot" style="background:${payDot_(ex)}"></span>${chanEsc_(name)}</div>` +
       `<div class="stats-table-wrap">${devPayoutGrid_(groups[k])}</div>`;
   }).join('');
   const nMeas = list.reduce((a, x) => a + x.n, 0);

@@ -3314,6 +3314,9 @@ body.zones-only .app-main { bottom: var(--safe-bottom); }
 /* ===== DEV: ВЫПЛАТЫ ПЛОЩАДОК ===== */
 /* Компактная сетка: актив/направление × время отработки. Общий min-width
    таблиц (340px) здесь не нужен - таблица помещается в карточку и на 360px. */
+/* Семь дат в ряд на телефоне не помещаются - сегменты карточки переносятся
+   на вторую строку, а не уходят за край. */
+#devPayoutFilters .dev-win-seg { flex-wrap: wrap; max-width: 100%; }
 .pay-grp { margin-top: 12px; }
 .pay-grp:first-child { margin-top: 0; }
 .pay-table { min-width: 0; }

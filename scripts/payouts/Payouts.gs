@@ -58,6 +58,11 @@
 // (HTTP 403, «block access from your country»), а 16 пустых запросов каждые
 // 5 минут зря тратят дневной лимит запросов Apps Script.
 var PAYOUTS_DEFAULT_SOURCES = 'speed,toobit';
+
+/** bybit включается сам, как только задан адрес посредника PAYOUTS_BYBIT_PROXY. */
+function payouts_defaultSources_() {
+  return PAYOUTS_DEFAULT_SOURCES + (payouts_prop_('PAYOUTS_BYBIT_PROXY') ? ',bybit' : '');
+}
 var PAYOUTS_LOG_SHEET = 'PAYOUTS_LOG';
 var PAYOUTS_NOW_SHEET = 'PAYOUTS_NOW';
 var PAYOUTS_DAILY_SHEET = 'PAYOUTS_DAILY';
@@ -102,7 +107,7 @@ function payouts_run() {
   if (!lock.tryLock(5000)) { console.warn('payouts_run: предыдущий проход ещё идёт, пропуск'); return; }
   try {
     var now = new Date();
-    var enabled = payouts_list_(payouts_prop_('PAYOUTS_SOURCES') || PAYOUTS_DEFAULT_SOURCES);
+    var enabled = payouts_list_(payouts_prop_('PAYOUTS_SOURCES') || payouts_defaultSources_());
     var sources = {
       speed: payouts_sourceSpeed_,
       toobit: payouts_sourceToobit_,
@@ -241,7 +246,7 @@ function payouts_dryRun() {
   var now = new Date();
   var fns = { speed: payouts_sourceSpeed_, toobit: payouts_sourceToobit_, bybit: payouts_sourceBybit_,
               monitor: payouts_sourceMonitor_ };
-  payouts_list_(payouts_prop_('PAYOUTS_SOURCES') || PAYOUTS_DEFAULT_SOURCES).forEach(function (name) {
+  payouts_list_(payouts_prop_('PAYOUTS_SOURCES') || payouts_defaultSources_()).forEach(function (name) {
     try {
       var r = fns[name](now);
       console.log(name + ': ' + r.rows.length + ' замеров; ошибки: ' + (r.errors.join('; ') || 'нет'));
@@ -543,7 +548,7 @@ function payouts_testToobit() {
  * ByBit Odds = event-контракты Bybit V5 типа Up_Down. Символы вида
  * BTCUSDT-5MIN-UP / BTCUSDT-15MIN-DOWN (сроки — PAYOUTS_BYBIT_MINUTES). Выплата берётся из стакана
  * GET /v5/event/orderbook?symbol=… : записи [payoutRatio, orderValue],
- * payoutRatio — чистая прибыль на ставку (0.80 → «1.80x» → 80 %).
+ * payoutRatio — полный множитель (1.70 → «1.70x» → выплата 70 %).
  * Берём лучшую (наибольшую) выплату в стакане — её и получит ставка.
  *
  * ВАЖНО: по документации Bybit эти эндпоинты пока открыты только
@@ -554,6 +559,22 @@ function payouts_testToobit() {
  */
 
 var PAYOUTS_BYBIT_HOSTS = ['https://api.bybit.com', 'https://api.bytick.com'];
+
+/*
+ * Bybit закрыт для адресов США, а Apps Script ходит из США (HTTP 403).
+ * Поэтому запросы можно пускать через посредника в Европе (папка
+ * scripts/payouts/bybit-proxy — функция Vercel во Франкфурте).
+ * Адрес посредника — свойство скрипта PAYOUTS_BYBIT_PROXY,
+ * например https://имя-проекта.vercel.app
+ */
+function payouts_bybitUrls_(path) {
+  var proxy = payouts_prop_('PAYOUTS_BYBIT_PROXY').replace(/\/+$/, '');
+  if (proxy) {
+    var q = path.indexOf('?') >= 0 ? path.slice(path.indexOf('?')) : '';
+    return [proxy + '/api/orderbook' + q];
+  }
+  return PAYOUTS_BYBIT_HOSTS.map(function (h) { return h + path; });
+}
 
 function payouts_sourceBybit_(now) {
   var assets = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_ASSETS') || 'BTC,ETH')
@@ -574,12 +595,15 @@ function payouts_sourceBybit_(now) {
           if (isFinite(r) && r > 0 && v > 0 && (best === null || r > best)) { best = r; vol = v; }
         });
         if (best === null) { errors.push(symbol + ': стакан пуст'); return; }
-        var pct = best * 100 - (fee > 0 ? fee : 0);
+        // Живой ответ Bybit: payoutRatio — ПОЛНЫЙ множитель (1.701 = «1.70x»),
+        // хотя пример в документации (0.90) выглядит как чистая прибыль.
+        var gross = best >= 1 ? best : 1 + best;
+        var pct = (gross - 1) * 100 - (fee > 0 ? fee : 0);
         rows.push({
           ts: now, exchange: 'ByBit Odds', network: '', asset: asset, direction: dir,
           expiry: payouts_expLabel_(mins), payout: Math.round(pct * 100) / 100, source: 'bybit-v5-event',
           note: (fee > 0 ? 'после комиссии ' + fee + '%' : 'до комиссии') +
-                '; x' + (1 + best).toFixed(2) + ', объём ' + vol
+                '; x' + gross.toFixed(3) + ', объём ' + vol
         });
       } catch (e) {
         errors.push(symbol + ': ' + payouts_short_(e));
@@ -593,23 +617,24 @@ function payouts_sourceBybit_(now) {
 /** GET к Bybit V5; рабочий хост запоминается. Возвращает result. */
 function payouts_bybitGet_(path) {
   var props = PropertiesService.getScriptProperties();
+  var urls = payouts_bybitUrls_(path);
   var saved = props.getProperty('PAYOUTS_BYBIT_HOST');
-  var hosts = saved ? [saved].concat(PAYOUTS_BYBIT_HOSTS.filter(function (h) { return h !== saved; }))
-                    : PAYOUTS_BYBIT_HOSTS;
+  if (saved) urls.sort(function (a, b) { return (b.indexOf(saved) === 0) - (a.indexOf(saved) === 0); });
   var tried = [];
-  for (var i = 0; i < hosts.length; i++) {
+  for (var i = 0; i < urls.length; i++) {
+    var host = urls[i].match(/^https?:\/\/[^\/]+/)[0];
     try {
-      var res = UrlFetchApp.fetch(hosts[i] + path, {
+      var res = UrlFetchApp.fetch(urls[i], {
         muteHttpExceptions: true, headers: { 'Accept': 'application/json' }
       });
       var code = res.getResponseCode(), txt = res.getContentText();
-      if (code !== 200) { tried.push(hosts[i] + ' → HTTP ' + code + ' ' + txt.slice(0, 80).replace(/\s+/g, ' ')); continue; }
+      if (code !== 200) { tried.push(host + ' → HTTP ' + code + ' ' + txt.slice(0, 80).replace(/\s+/g, ' ')); continue; }
       var j = JSON.parse(txt);
-      if (j.retCode !== 0) { tried.push(hosts[i] + ' → retCode ' + j.retCode + ' ' + j.retMsg); continue; }
-      if (saved !== hosts[i]) props.setProperty('PAYOUTS_BYBIT_HOST', hosts[i]);
+      if (j.retCode !== 0) { tried.push(host + ' → retCode ' + j.retCode + ' ' + j.retMsg); continue; }
+      if (saved !== host) props.setProperty('PAYOUTS_BYBIT_HOST', host);
       return j.result;
     } catch (e) {
-      tried.push(hosts[i] + ' → ' + payouts_short_(e));
+      tried.push(host + ' → ' + payouts_short_(e));
     }
   }
   throw new Error(tried.join(' | '));
@@ -617,7 +642,9 @@ function payouts_bybitGet_(path) {
 
 /** Проверка ByBit Odds с серверов Google: печатает сырые ответы. Ничего не пишет. */
 function payouts_testBybit() {
+  var proxy = payouts_prop_('PAYOUTS_BYBIT_PROXY').replace(/\/+$/, '');
   [
+    proxy ? proxy + '/api/orderbook?symbol=BTCUSDT-5MIN-UP' : null,
     'https://api.bybit.com/v5/market/time',
     'https://api.bybit.com/v5/event/instruments-info?status=Trading&limit=100',
     'https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP',
@@ -625,7 +652,7 @@ function payouts_testBybit() {
     'https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-15MIN-UP',
     'https://api.bytick.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP',
     'https://www.bybit.com/en/trade/odds'
-  ].forEach(function (u) {
+  ].filter(Boolean).forEach(function (u) {
     try {
       var r = UrlFetchApp.fetch(u, { muteHttpExceptions: true,
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124 Safari/537.36' } });

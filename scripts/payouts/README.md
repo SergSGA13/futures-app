@@ -30,7 +30,7 @@
 | **Speed Market** (Thales/Overtime): Optimism, Arbitrum, Base | Прямо из контракта `SpeedMarketsAMM` через публичные узлы сетей (`eth_call`), без логина | Готово. Формула проверена по исходникам контракта. Живые данные ещё не проверены, см. ниже |
 | **Toobit** (BTC, ETH, SOL, XRP) | Тот же запрос, которым страница event-futures получает список рынков: `GET https://bapi.toobit.com/bapi/v1/event/contract/symbol/list`, без входа. По каждой экспирации — `longPayRate` (UP) и `shortPayRate` (DOWN) | Готово. Запрос идёт с серверов Google, не с вашего IP |
 | **ApeX** (BTC, ETH) | Выплата (`pp`) приходит странице только по WebSocket, обычного запроса нет | Отложено: Apps Script не умеет WebSocket. Возможный путь — отдельный новый Cloudflare Worker |
-| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Берётся лучшая выплата стакана (`payoutRatio` 0.80 → «1.80x» → 80 %) | **Не работает из Apps Script**: Bybit отвечает серверам Google `HTTP 403 — block access from your country` (проверено 18.12.2026). Источник по умолчанию выключен; включается добавлением `bybit` в `PAYOUTS_SOURCES`, когда появится доступ (например, через прокси в Европе). По документации Bybit эти данные к тому же открыты пока только маркет-мейкерам |
+| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Данные открыты без входа (проверено из Польши 18.12.2026). `payoutRatio` — **полный** множитель: `1.701` = «1.70x» = выплата 70.1 %. Берётся лучшая выплата стакана | Из Apps Script напрямую **не работает**: Bybit отвечает серверам Google (США) `HTTP 403 — block access from your country`. Нужен посредник в Европе — папка `bybit-proxy`, см. раздел «ByBit через Франкфурт». Как только задано `PAYOUTS_BYBIT_PROXY`, источник включается сам |
 | **MEXC** | — | Не собирается по вашему решению |
 
 ### Как считается выплата Speed Market
@@ -98,10 +98,11 @@ skew = текущий риск / максимальный риск × maxSkewImp
 | `PAYOUTS_HEARTBEAT_MIN` | `60` | Для `change`: как часто писать строку без изменений |
 | `PAYOUTS_KEEP_DAYS` | `14` | Сколько дней держать в `PAYOUTS_LOG` |
 | `PAYOUTS_ARCHIVE_ID` | — | id **отдельной** таблицы-архива. Если задан, старые строки переносятся туда (вкладки по месяцам), иначе удаляются |
-| `PAYOUTS_SOURCES` | `speed,toobit` | Какие источники включены. `monitor` — копия листа `TOOBIT_PAYOUT`, если нужна |
+| `PAYOUTS_SOURCES` | `speed,toobit` (+ `bybit`, если задан `PAYOUTS_BYBIT_PROXY`) | Какие источники включены. `monitor` — копия листа `TOOBIT_PAYOUT`, если нужна |
 | `PAYOUTS_TOOBIT_ASSETS` | `BTC,ETH,SOL,XRP` | Активы Toobit |
 | `PAYOUTS_BYBIT_ASSETS` | `BTC,ETH` | Активы ByBit Odds |
 | `PAYOUTS_BYBIT_MINUTES` | `5,15` | Сроки ByBit Odds, минуты |
+| `PAYOUTS_BYBIT_PROXY` | — | Адрес посредника во Франкфурте, например `https://bybit-odds-proxy.vercel.app`. Без него ByBit не собирается |
 | `PAYOUTS_BYBIT_FEE_PCT` | — | Комиссия ByBit Odds в % ставки, например `2.67`. Если задана, пишется выплата **после комиссии** (1.80x → 77.33), иначе — выплата биржи **до комиссии** (80). Что именно записано, видно в «Примечании» |
 | `PAYOUTS_SPEED_ASSETS` | `ETH,BTC` | Какие активы проверять на Speed Market |
 | `PAYOUTS_MONITOR_TZ` | `Europe/Warsaw` | В каком поясе время `23.11 22:15` в листе монитора |
@@ -144,6 +145,29 @@ skew = текущий риск / максимальный риск × maxSkewImp
 листами. Поэтому по умолчанию стоит `change` и чистка старше 14 дней. Если
 нужна полная история, задайте `PAYOUTS_ARCHIVE_ID`: отдельная таблица-архив
 не нагружает рабочую.
+
+## ByBit через Франкфурт
+
+Bybit не отвечает серверам Google, потому что они в США. Поэтому запрос идёт
+через маленькую функцию на сервере во Франкфурте: папка `bybit-proxy`,
+бесплатный тариф Vercel. Функция пересылает **только** публичный запрос
+стакана ByBit Odds (`/api/orderbook?symbol=BTCUSDT-5MIN-UP`), других адресов не
+открывает и ключей не хранит. Ваш воркер к Binance не трогается.
+
+1. Зайдите на <https://vercel.com> → **Sign Up** → **Continue with GitHub**
+   (тариф Hobby, бесплатный).
+2. **Add New… → Project** → выберите репозиторий `futures-app` → **Import**.
+3. В настройках импорта: **Root Directory** → `scripts/payouts/bybit-proxy`,
+   **Framework Preset** → `Other`. Нажмите **Deploy**.
+4. Папка лежит в ветке `claude/payout-collector`. Если Vercel собирает ветку
+   `main`, где её ещё нет, в проекте Vercel: **Settings → Environments →
+   Production → Branch Tracking** → укажите `claude/payout-collector` и
+   сделайте **Redeploy**. (Или сначала слейте ветку в `main`.)
+5. Проверьте в браузере: `https://<ваш-проект>.vercel.app/api/orderbook?symbol=BTCUSDT-5MIN-UP`
+   должен показать `"retCode":0` и строки с выплатами.
+6. В Apps Script: **Свойства скрипта** → `PAYOUTS_BYBIT_PROXY` =
+   `https://<ваш-проект>.vercel.app`. Затем `payouts_testBybit` для проверки.
+   Источник ByBit включится сам со следующего прохода.
 
 ## Как подключить Toobit / ApeX напрямую
 

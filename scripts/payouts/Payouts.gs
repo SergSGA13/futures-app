@@ -54,7 +54,10 @@
  *                          если Thales его сменит.
  */
 
-var PAYOUTS_DEFAULT_SOURCES = 'speed,toobit,bybit';
+// bybit по умолчанию выключен: Bybit не отвечает серверам Google
+// (HTTP 403, «block access from your country»), а 16 пустых запросов каждые
+// 5 минут зря тратят дневной лимит запросов Apps Script.
+var PAYOUTS_DEFAULT_SOURCES = 'speed,toobit';
 var PAYOUTS_LOG_SHEET = 'PAYOUTS_LOG';
 var PAYOUTS_NOW_SHEET = 'PAYOUTS_NOW';
 var PAYOUTS_DAILY_SHEET = 'PAYOUTS_DAILY';

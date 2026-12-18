@@ -30,7 +30,7 @@
 | **Speed Market** (Thales/Overtime): Optimism, Arbitrum, Base | Прямо из контракта `SpeedMarketsAMM` через публичные узлы сетей (`eth_call`), без логина | Готово. Формула проверена по исходникам контракта. Живые данные ещё не проверены, см. ниже |
 | **Toobit** (BTC, ETH, SOL, XRP) | Тот же запрос, которым страница event-futures получает список рынков: `GET https://bapi.toobit.com/bapi/v1/event/contract/symbol/list`, без входа. По каждой экспирации — `longPayRate` (UP) и `shortPayRate` (DOWN) | Готово. Запрос идёт с серверов Google, не с вашего IP |
 | **ApeX** (BTC, ETH) | Выплата (`pp`) приходит странице только по WebSocket, обычного запроса нет | Отложено: Apps Script не умеет WebSocket. Возможный путь — отдельный новый Cloudflare Worker |
-| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Берётся лучшая выплата стакана (`payoutRatio` 0.80 → «1.80x» → 80 %) | Код готов, **с серверов Google не проверен**. По документации Bybit эти данные пока открыты только маркет-мейкерам, и Bybit не обслуживает адреса США. Проверка: `payouts_testBybit` |
+| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Берётся лучшая выплата стакана (`payoutRatio` 0.80 → «1.80x» → 80 %) | **Не работает из Apps Script**: Bybit отвечает серверам Google `HTTP 403 — block access from your country` (проверено 18.12.2026). Источник по умолчанию выключен; включается добавлением `bybit` в `PAYOUTS_SOURCES`, когда появится доступ (например, через прокси в Европе). По документации Bybit эти данные к тому же открыты пока только маркет-мейкерам |
 | **MEXC** | — | Не собирается по вашему решению |
 
 ### Как считается выплата Speed Market
@@ -98,7 +98,7 @@ skew = текущий риск / максимальный риск × maxSkewImp
 | `PAYOUTS_HEARTBEAT_MIN` | `60` | Для `change`: как часто писать строку без изменений |
 | `PAYOUTS_KEEP_DAYS` | `14` | Сколько дней держать в `PAYOUTS_LOG` |
 | `PAYOUTS_ARCHIVE_ID` | — | id **отдельной** таблицы-архива. Если задан, старые строки переносятся туда (вкладки по месяцам), иначе удаляются |
-| `PAYOUTS_SOURCES` | `speed,toobit,bybit` | Какие источники включены. `monitor` — копия листа `TOOBIT_PAYOUT`, если нужна |
+| `PAYOUTS_SOURCES` | `speed,toobit` | Какие источники включены. `monitor` — копия листа `TOOBIT_PAYOUT`, если нужна |
 | `PAYOUTS_TOOBIT_ASSETS` | `BTC,ETH,SOL,XRP` | Активы Toobit |
 | `PAYOUTS_BYBIT_ASSETS` | `BTC,ETH` | Активы ByBit Odds |
 | `PAYOUTS_BYBIT_MINUTES` | `5,15` | Сроки ByBit Odds, минуты |

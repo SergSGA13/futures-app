@@ -30,7 +30,7 @@
 | **Speed Market** (Thales/Overtime): Optimism, Arbitrum, Base | Прямо из контракта `SpeedMarketsAMM` через публичные узлы сетей (`eth_call`), без логина | Готово. Формула проверена по исходникам контракта. Живые данные ещё не проверены, см. ниже |
 | **Toobit** (BTC, ETH, SOL, XRP) | Тот же запрос, которым страница event-futures получает список рынков: `GET https://bapi.toobit.com/bapi/v1/event/contract/symbol/list`, без входа. По каждой экспирации — `longPayRate` (UP) и `shortPayRate` (DOWN) | Готово. Запрос идёт с серверов Google, не с вашего IP |
 | **ApeX** (BTC, ETH) | Выплата (`pp`) приходит странице только по WebSocket, обычного запроса нет | Отложено: Apps Script не умеет WebSocket. Возможный путь — отдельный новый Cloudflare Worker |
-| **ByBit Odds** (BTC, ETH, 5м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`). Берётся лучшая выплата стакана (`payoutRatio` 0.80 → «1.80x» → 80 %) | Код готов, **с серверов Google не проверен**. По документации Bybit эти данные пока открыты только маркет-мейкерам, и Bybit не обслуживает адреса США. Проверка: `payouts_testBybit` |
+| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Берётся лучшая выплата стакана (`payoutRatio` 0.80 → «1.80x» → 80 %) | Код готов, **с серверов Google не проверен**. По документации Bybit эти данные пока открыты только маркет-мейкерам, и Bybit не обслуживает адреса США. Проверка: `payouts_testBybit` |
 | **MEXC** | — | Не собирается по вашему решению |
 
 ### Как считается выплата Speed Market
@@ -101,6 +101,7 @@ skew = текущий риск / максимальный риск × maxSkewImp
 | `PAYOUTS_SOURCES` | `speed,toobit,bybit` | Какие источники включены. `monitor` — копия листа `TOOBIT_PAYOUT`, если нужна |
 | `PAYOUTS_TOOBIT_ASSETS` | `BTC,ETH,SOL,XRP` | Активы Toobit |
 | `PAYOUTS_BYBIT_ASSETS` | `BTC,ETH` | Активы ByBit Odds |
+| `PAYOUTS_BYBIT_MINUTES` | `5,15` | Сроки ByBit Odds, минуты |
 | `PAYOUTS_BYBIT_FEE_PCT` | — | Комиссия ByBit Odds в % ставки, например `2.67`. Если задана, пишется выплата **после комиссии** (1.80x → 77.33), иначе — выплата биржи **до комиссии** (80). Что именно записано, видно в «Примечании» |
 | `PAYOUTS_SPEED_ASSETS` | `ETH,BTC` | Какие активы проверять на Speed Market |
 | `PAYOUTS_MONITOR_TZ` | `Europe/Warsaw` | В каком поясе время `23.11 22:15` в листе монитора |

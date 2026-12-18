@@ -33,6 +33,7 @@
  *                          листа TOOBIT_PAYOUT, если он вдруг нужен.
  *   PAYOUTS_TOOBIT_ASSETS — активы Toobit (по умолчанию BTC,ETH,SOL,XRP).
  *   PAYOUTS_BYBIT_ASSETS  — активы ByBit Odds (по умолчанию BTC,ETH).
+ *   PAYOUTS_BYBIT_MINUTES — сроки ByBit Odds в минутах (по умолчанию 5,15).
  *   PAYOUTS_BYBIT_FEE_PCT — (необязательно) комиссия ByBit Odds в % ставки,
  *                          например 2.67. Если задана, из выплаты она вычитается
  *                          и в «Примечании» пишется «после комиссии»; иначе
@@ -534,10 +535,10 @@ function payouts_testToobit() {
 }
 
 
-/* ===================== ИСТОЧНИК: BYBIT ODDS (Up/Down, 5 минут) ===================== */
+/* ===================== ИСТОЧНИК: BYBIT ODDS (Up/Down, 5 и 15 минут) ===================== */
 /*
  * ByBit Odds = event-контракты Bybit V5 типа Up_Down. Символы вида
- * BTCUSDT-5MIN-UP / BTCUSDT-5MIN-DOWN. Выплата берётся из стакана
+ * BTCUSDT-5MIN-UP / BTCUSDT-15MIN-DOWN (сроки — PAYOUTS_BYBIT_MINUTES). Выплата берётся из стакана
  * GET /v5/event/orderbook?symbol=… : записи [payoutRatio, orderValue],
  * payoutRatio — чистая прибыль на ставку (0.80 → «1.80x» → 80 %).
  * Берём лучшую (наибольшую) выплату в стакане — её и получит ставка.
@@ -555,10 +556,12 @@ function payouts_sourceBybit_(now) {
   var assets = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_ASSETS') || 'BTC,ETH')
     .map(function (x) { return x.toUpperCase(); });
   var fee = Number(payouts_prop_('PAYOUTS_BYBIT_FEE_PCT') || 0);
+  var durations = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '5,15').map(Number)
+    .filter(function (x) { return x > 0; });
   var rows = [], errors = [];
-  assets.forEach(function (asset) {
+  assets.forEach(function (asset) { durations.forEach(function (mins) {
     ['UP', 'DOWN'].forEach(function (dir) {
-      var symbol = asset + 'USDT-5MIN-' + dir;
+      var symbol = asset + 'USDT-' + mins + 'MIN-' + dir;
       try {
         var book = payouts_bybitGet_('/v5/event/orderbook?symbol=' + encodeURIComponent(symbol));
         var levels = (book && book.r) || [];
@@ -571,7 +574,7 @@ function payouts_sourceBybit_(now) {
         var pct = best * 100 - (fee > 0 ? fee : 0);
         rows.push({
           ts: now, exchange: 'ByBit Odds', network: '', asset: asset, direction: dir,
-          expiry: '5м', payout: Math.round(pct * 100) / 100, source: 'bybit-v5-event',
+          expiry: payouts_expLabel_(mins), payout: Math.round(pct * 100) / 100, source: 'bybit-v5-event',
           note: (fee > 0 ? 'после комиссии ' + fee + '%' : 'до комиссии') +
                 '; x' + (1 + best).toFixed(2) + ', объём ' + vol
         });
@@ -579,7 +582,7 @@ function payouts_sourceBybit_(now) {
         errors.push(symbol + ': ' + payouts_short_(e));
       }
     });
-  });
+  }); });
   if (!rows.length) throw new Error(errors.join('; ') || 'нет данных');
   return { rows: rows, errors: errors };
 }
@@ -616,6 +619,7 @@ function payouts_testBybit() {
     'https://api.bybit.com/v5/event/instruments-info?status=Trading&limit=100',
     'https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP',
     'https://api.bybit.com/v5/event/orderbook?symbol=ETHUSDT-5MIN-DOWN',
+    'https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-15MIN-UP',
     'https://api.bytick.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP',
     'https://www.bybit.com/en/trade/odds'
   ].forEach(function (u) {

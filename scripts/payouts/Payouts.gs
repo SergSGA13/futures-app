@@ -34,10 +34,10 @@
  *   PAYOUTS_TOOBIT_ASSETS — активы Toobit (по умолчанию BTC,ETH,SOL,XRP).
  *   PAYOUTS_BYBIT_ASSETS  — активы ByBit Odds (по умолчанию BTC,ETH).
  *   PAYOUTS_BYBIT_MINUTES — сроки ByBit Odds в минутах (по умолчанию 5,15).
- *   PAYOUTS_BYBIT_FEE_PCT — (необязательно) комиссия ByBit Odds в % ставки,
- *                          например 2.67. Если задана, из выплаты она вычитается
- *                          и в «Примечании» пишется «после комиссии»; иначе
- *                          пишется выплата биржи «до комиссии».
+ *   PAYOUTS_BYBIT_GROSS   — '1': писать выплату ByBit ДО комиссии. По умолчанию
+ *                          пишется чистая прибыль после комиссии Bybit
+ *                          0.06×(1−1/r): 1.80x → 77.33.
+ *   PAYOUTS_BYBIT_LEVEL   — какой уровень стакана брать: best | first | maxvol.
  *   PAYOUTS_MONITOR_TZ   — часовой пояс времени в листе монитора вида
  *                          «23.11 22:15» (по умолчанию Europe/Warsaw).
  *   PAYOUTS_SPEED_ASSETS — активы Speed Markets для проверки
@@ -571,7 +571,8 @@ function payouts_bybitUrls_(path) {
   var proxy = payouts_prop_('PAYOUTS_BYBIT_PROXY').replace(/\/+$/, '');
   if (proxy) {
     var q = path.indexOf('?') >= 0 ? path.slice(path.indexOf('?')) : '';
-    return [proxy + '/api/orderbook' + q];
+    // t= — от кэширования по пути (посредник его не пересылает в Bybit).
+    return [proxy + '/api/orderbook' + q + (q ? '&' : '?') + 't=' + Date.now()];
   }
   return PAYOUTS_BYBIT_HOSTS.map(function (h) { return h + path; });
 }
@@ -579,7 +580,8 @@ function payouts_bybitUrls_(path) {
 function payouts_sourceBybit_(now) {
   var assets = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_ASSETS') || 'BTC,ETH')
     .map(function (x) { return x.toUpperCase(); });
-  var fee = Number(payouts_prop_('PAYOUTS_BYBIT_FEE_PCT') || 0);
+  var gross_only = payouts_prop_('PAYOUTS_BYBIT_GROSS') === '1';
+  var pick = (payouts_prop_('PAYOUTS_BYBIT_LEVEL') || 'best').toLowerCase();
   var durations = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '5,15').map(Number)
     .filter(function (x) { return x > 0; });
   var rows = [], errors = [];
@@ -588,22 +590,24 @@ function payouts_sourceBybit_(now) {
       var symbol = asset + 'USDT-' + mins + 'MIN-' + dir;
       try {
         var book = payouts_bybitGet_('/v5/event/orderbook?symbol=' + encodeURIComponent(symbol));
-        var levels = (book && book.r) || [];
-        var best = null, vol = 0;
-        levels.forEach(function (lv) {
-          var r = Number(lv[0]), v = Number(lv[1]);
-          if (isFinite(r) && r > 0 && v > 0 && (best === null || r > best)) { best = r; vol = v; }
-        });
-        if (best === null) { errors.push(symbol + ': стакан пуст'); return; }
-        // Живой ответ Bybit: payoutRatio — ПОЛНЫЙ множитель (1.701 = «1.70x»),
-        // хотя пример в документации (0.90) выглядит как чистая прибыль.
-        var gross = best >= 1 ? best : 1 + best;
-        var pct = (gross - 1) * 100 - (fee > 0 ? fee : 0);
+        if (book && book.s && book.s !== symbol) throw new Error('пришёл стакан ' + book.s);
+        var levels = ((book && book.r) || []).map(function (lv) { return [Number(lv[0]), Number(lv[1])]; })
+          .filter(function (lv) { return isFinite(lv[0]) && lv[0] > 0 && lv[1] > 0; });
+        if (!levels.length) { errors.push(symbol + ': стакан пуст'); return; }
+        var lv = payouts_bybitPick_(levels, pick);
+        // Живой ответ Bybit: payoutRatio — ПОЛНЫЙ множитель (1.701 = «1.70x»).
+        var r = lv[0] >= 1 ? lv[0] : 1 + lv[0];
+        // Комиссия ByBit Odds (справка Bybit, Up/Down): 0.06 × (1 − 1/r) от суммы.
+        // При 1.80x это 2.67 % — как у пользователя: +77.33 % / −102.67 %.
+        var feePct = 6 * (1 - 1 / r);
+        var pct = (r - 1) * 100 - (gross_only ? 0 : feePct);
         rows.push({
           ts: now, exchange: 'ByBit Odds', network: '', asset: asset, direction: dir,
           expiry: payouts_expLabel_(mins), payout: Math.round(pct * 100) / 100, source: 'bybit-v5-event',
-          note: (fee > 0 ? 'после комиссии ' + fee + '%' : 'до комиссии') +
-                '; x' + gross.toFixed(3) + ', объём ' + vol
+          note: (gross_only ? 'до комиссии' : 'после комиссии ' + feePct.toFixed(2) + '%') +
+                '; x' + r.toFixed(3) + ' (' + pick + '); стакан ' +
+                levels.slice(0, 4).map(function (x) { return x[0] + '/' + x[1]; }).join(' · ') +
+                (book.ts ? '; ts ' + book.ts : '')
         });
       } catch (e) {
         errors.push(symbol + ': ' + payouts_short_(e));
@@ -612,6 +616,46 @@ function payouts_sourceBybit_(now) {
   }); });
   if (!rows.length) throw new Error(errors.join('; ') || 'нет данных');
   return { rows: rows, errors: errors };
+}
+
+/**
+ * Какой уровень стакана считать «выплатой» (свойство PAYOUTS_BYBIT_LEVEL):
+ *   best   — наибольшая выплата (по умолчанию);
+ *   first  — первый уровень, как его отдаёт Bybit;
+ *   maxvol — уровень с наибольшим объёмом.
+ */
+function payouts_bybitPick_(levels, pick) {
+  if (pick === 'first') return levels[0];
+  var key = pick === 'maxvol' ? 1 : 0;
+  return levels.reduce(function (a, b) { return b[key] > a[key] ? b : a; });
+}
+
+/** Сырые стаканы всех символов ByBit Odds с точным временем — для сверки со страницей. */
+function payouts_bybitSnapshot() {
+  var assets = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_ASSETS') || 'BTC,ETH');
+  var mins = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '5,15');
+  console.log('BYBIT-SNAPSHOT ' + payouts_fmt_(new Date(), PAYOUTS_TZ_LOCAL) + ' (Варшава)');
+  assets.forEach(function (a) { mins.forEach(function (m) { ['UP', 'DOWN'].forEach(function (d) {
+    var sym = a.toUpperCase() + 'USDT-' + m + 'MIN-' + d;
+    try {
+      var b = payouts_bybitGet_('/v5/event/orderbook?symbol=' + sym);
+      console.log(sym + ' → s=' + b.s + ' ts=' + b.ts + ' r=' + JSON.stringify(b.r));
+    } catch (e) { console.log(sym + ' → ' + payouts_short_(e)); }
+  }); }); });
+}
+
+/**
+ * Убирает сегодняшние строки ByBit Odds из дневного среднего, чтобы оно
+ * пересчиталось заново со следующего прохода (например, после смены формулы).
+ */
+function payouts_resetBybitToday() {
+  var props = PropertiesService.getScriptProperties();
+  var acc = JSON.parse(props.getProperty('PAYOUTS_DAILY_ACC') || 'null');
+  if (!acc) { console.log('Накоплений нет'); return; }
+  var n = 0;
+  Object.keys(acc.c).forEach(function (k) { if (k.indexOf('ByBit Odds|') === 0) { delete acc.c[k]; n++; } });
+  props.setProperty('PAYOUTS_DAILY_ACC', JSON.stringify(acc));
+  console.log('Сброшено комбинаций ByBit за ' + acc.date + ': ' + n + '. Строки пересчитаются со следующего прохода.');
 }
 
 /** GET к Bybit V5; рабочий хост запоминается. Возвращает result. */

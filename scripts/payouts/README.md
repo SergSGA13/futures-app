@@ -30,7 +30,7 @@
 | **Speed Market** (Thales/Overtime): Optimism, Arbitrum, Base | Прямо из контракта `SpeedMarketsAMM` через публичные узлы сетей (`eth_call`), без логина | Готово. Формула проверена по исходникам контракта. Живые данные ещё не проверены, см. ниже |
 | **Toobit** (BTC, ETH, SOL, XRP) | Тот же запрос, которым страница event-futures получает список рынков: `GET https://bapi.toobit.com/bapi/v1/event/contract/symbol/list`, без входа. По каждой экспирации — `longPayRate` (UP) и `shortPayRate` (DOWN) | Готово. Запрос идёт с серверов Google, не с вашего IP |
 | **ApeX** (BTC, ETH) | Выплата (`pp`) приходит странице только по WebSocket, обычного запроса нет | Отложено: Apps Script не умеет WebSocket. Возможный путь — отдельный новый Cloudflare Worker |
-| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Данные открыты без входа (проверено из Польши 18.12.2026). `payoutRatio` — **полный** множитель: `1.701` = «1.70x» = выплата 70.1 %. Берётся лучшая выплата стакана | Из Apps Script напрямую **не работает**: Bybit отвечает серверам Google (США) `HTTP 403 — block access from your country`. Нужен посредник в Европе — папка `bybit-proxy`, см. раздел «ByBit через Франкфурт». Как только задано `PAYOUTS_BYBIT_PROXY`, источник включается сам |
+| **ByBit Odds** (BTC, ETH, 5м и 15м) | Стакан event-контрактов Bybit V5: `GET https://api.bybit.com/v5/event/orderbook?symbol=BTCUSDT-5MIN-UP` (и `-DOWN`, и `-15MIN-…`). Данные открыты без входа (проверено из Польши 18.12.2026). `payoutRatio` — **полный** множитель: `1.701` = «1.70x» = выплата 70.1 %. Пишется чистая прибыль после комиссии Bybit `0.06 × (1 − 1/r)`. Какой уровень стакана брать, ещё сверяется со страницей (см. `PAYOUTS_BYBIT_LEVEL`) | Из Apps Script напрямую **не работает**: Bybit отвечает серверам Google (США) `HTTP 403 — block access from your country`. Нужен посредник в Европе — папка `bybit-proxy`, см. раздел «ByBit через Франкфурт». Как только задано `PAYOUTS_BYBIT_PROXY`, источник включается сам |
 | **MEXC** | — | Не собирается по вашему решению |
 
 ### Как считается выплата Speed Market
@@ -102,8 +102,9 @@ skew = текущий риск / максимальный риск × maxSkewImp
 | `PAYOUTS_TOOBIT_ASSETS` | `BTC,ETH,SOL,XRP` | Активы Toobit |
 | `PAYOUTS_BYBIT_ASSETS` | `BTC,ETH` | Активы ByBit Odds |
 | `PAYOUTS_BYBIT_MINUTES` | `5,15` | Сроки ByBit Odds, минуты |
+| `PAYOUTS_BYBIT_GROSS` | — | `1` — писать выплату ByBit **до** комиссии. По умолчанию пишется чистая прибыль **после** комиссии Bybit `0.06 × (1 − 1/r)`: 1.80x → 77.33, 1.70x → 67.53 |
+| `PAYOUTS_BYBIT_LEVEL` | `best` | Какой уровень стакана ByBit считать выплатой: `best` — наибольшая, `first` — первый, `maxvol` — с наибольшим объёмом. Выбирается сверкой со страницей ByBit Odds (`payouts_bybitSnapshot`) |
 | `PAYOUTS_BYBIT_PROXY` | — | Адрес посредника во Франкфурте, например `https://bybit-odds-proxy.vercel.app`. Без него ByBit не собирается |
-| `PAYOUTS_BYBIT_FEE_PCT` | — | Комиссия ByBit Odds в % ставки, например `2.67`. Если задана, пишется выплата **после комиссии** (1.80x → 77.33), иначе — выплата биржи **до комиссии** (80). Что именно записано, видно в «Примечании» |
 | `PAYOUTS_SPEED_ASSETS` | `ETH,BTC` | Какие активы проверять на Speed Market |
 | `PAYOUTS_MONITOR_TZ` | `Europe/Warsaw` | В каком поясе время `23.11 22:15` в листе монитора |
 | `PAYOUTS_SPEED_EXPIRIES` | `1,2,5,10,15,30,60` | Экспирации Speed Market, минуты |

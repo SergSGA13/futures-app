@@ -33,7 +33,7 @@
  *                          листа TOOBIT_PAYOUT, если он вдруг нужен.
  *   PAYOUTS_TOOBIT_ASSETS — активы Toobit (по умолчанию BTC,ETH,SOL,XRP).
  *   PAYOUTS_BYBIT_ASSETS  — активы ByBit Odds (по умолчанию BTC,ETH).
- *   PAYOUTS_BYBIT_MINUTES — сроки ByBit Odds в минутах (по умолчанию 5,15).
+ *   PAYOUTS_BYBIT_MINUTES — сроки ByBit Odds в минутах (по умолчанию 1,5,15).
  *   PAYOUTS_BYBIT_GROSS   — '1': писать выплату ByBit ДО комиссии. По умолчанию
  *                          пишется чистая прибыль после комиссии Bybit
  *                          0.06×(1−1/r): 1.80x → 77.33.
@@ -546,7 +546,7 @@ function payouts_testToobit() {
 /* ===================== ИСТОЧНИК: BYBIT ODDS (Up/Down, 5 и 15 минут) ===================== */
 /*
  * ByBit Odds = event-контракты Bybit V5 типа Up_Down. Символы вида
- * BTCUSDT-5MIN-UP / BTCUSDT-15MIN-DOWN (сроки — PAYOUTS_BYBIT_MINUTES). Выплата берётся из стакана
+ * BTCUSDT-1MIN-UP / BTCUSDT-5MIN-UP / BTCUSDT-15MIN-DOWN (сроки — PAYOUTS_BYBIT_MINUTES). Выплата берётся из стакана
  * GET /v5/event/orderbook?symbol=… : записи [payoutRatio, orderValue],
  * payoutRatio — полный множитель (1.70 → «1.70x» → выплата 70 %).
  * Берём лучшую (наибольшую) выплату в стакане — её и получит ставка.
@@ -582,7 +582,7 @@ function payouts_sourceBybit_(now) {
     .map(function (x) { return x.toUpperCase(); });
   var gross_only = payouts_prop_('PAYOUTS_BYBIT_GROSS') === '1';
   var pick = (payouts_prop_('PAYOUTS_BYBIT_LEVEL') || 'best').toLowerCase();
-  var durations = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '5,15').map(Number)
+  var durations = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '1,5,15').map(Number)
     .filter(function (x) { return x > 0; });
   var rows = [], errors = [];
   assets.forEach(function (asset) { durations.forEach(function (mins) {
@@ -633,7 +633,7 @@ function payouts_bybitPick_(levels, pick) {
 /** Сырые стаканы всех символов ByBit Odds с точным временем — для сверки со страницей. */
 function payouts_bybitSnapshot() {
   var assets = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_ASSETS') || 'BTC,ETH');
-  var mins = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '5,15');
+  var mins = payouts_list_(payouts_prop_('PAYOUTS_BYBIT_MINUTES') || '1,5,15');
   console.log('BYBIT-SNAPSHOT ' + payouts_fmt_(new Date(), PAYOUTS_TZ_LOCAL) + ' (Варшава)');
   assets.forEach(function (a) { mins.forEach(function (m) { ['UP', 'DOWN'].forEach(function (d) {
     var sym = a.toUpperCase() + 'USDT-' + m + 'MIN-' + d;
